@@ -12,9 +12,12 @@ x-kalamar-setup: &kalamar-setup
       perl script/kalamar daemon -l http://0.0.0.0:64543'
 volumes:
   example-index:
+    # A new volume for each example index, as Docker fills a volume only
+    # once, and Kustvakt 2 cannot use the example index of Kustvakt 1
+    name: "korap-example-index-2.0.1"
 services:
   examplecontainer:
-    image: "docker.io/korap/example-index:0.1"
+    image: "docker.io/korap/example-index:2.0.1"
     profiles:
       - example
     volumes:
@@ -89,12 +92,59 @@ services:
       - auth
       - export
     restart: "unless-stopped"
+  index-check:
+    # Stop before Kustvakt with how to upgrade an index of Kustvakt 1.x,
+    # which Kustvakt 2 cannot use
+    image: ${KUSTVAKT_IMAGE:-docker.io/korap/kustvakt:2.0.1}
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        out=$$(java -jar krill-index-upgrade.jar check /kustvakt/index 2>/dev/null)
+        status=$$?
+        if [ $$status != 3 ]; then
+          echo "$$out"
+        else
+          echo "$$INDEX is an index of Kustvakt 1.x (Krill 0.x), which Kustvakt 2 cannot use."
+          echo "Upgrade the index once (this takes about twice its size on disk while it runs,"
+          echo "and three hours for 1 billion tokens on 12 cores) to ./index-krill-1.0/index with"
+          echo "  INDEX='$$INDEX' docker compose run --rm index-upgrade"
+          echo "and start KorAP with INDEX=./index-krill-1.0/index (see Readme.md)."
+        fi
+        exit $$status
+    environment:
+      INDEX: "${INDEX}"
+    volumes:
+      - "${INDEX}:/kustvakt/index:ro,z"
+    depends_on:
+      # The example index has to be in its volume first
+      examplecontainer:
+        condition: service_completed_successfully
+        required: false
+    profiles:
+      - open
+      - auth
+    restart: "no"
+  index-upgrade:
+    # Upgrade an index of Kustvakt 1.x to ${INDEX_UPGRADE}/index (see Readme.md)
+    image: ${KUSTVAKT_IMAGE:-docker.io/korap/kustvakt:2.0.1}
+    command: ["krill-index-upgrade.jar", "upgrade", "/old", "/upgrade/index"]
+    # Docker creates a missing directory for the new index as root
+    user: root
+    volumes:
+      - "${INDEX}:/old:ro,z"
+      - "${INDEX_UPGRADE:-./index-krill-1.0}:/upgrade:z"
+    profiles:
+      - index-upgrade
+    restart: "no"
   kustvakt:
-    image: "docker.io/korap/kustvakt:1.4.1"
+    image: ${KUSTVAKT_IMAGE:-docker.io/korap/kustvakt:2.0.1}
     expose:
       - 8089
     volumes:
       - "${INDEX}:/kustvakt/index:z"
+    depends_on:
+      index-check:
+        condition: service_completed_successfully
     profiles:
       - open
     networks:
@@ -105,7 +155,7 @@ services:
   kustvakt-auth-init:
     # Copy the image's default full configuration to ./data/kustvakt.conf,
     # unless it already exists, as the bind mount below hides it.
-    image: "docker.io/korap/kustvakt:1.4.1"
+    image: ${KUSTVAKT_IMAGE:-docker.io/korap/kustvakt:2.0.1}
     entrypoint: ["cp", "-n", "/kustvakt/data/kustvakt.conf", "/data/kustvakt.conf"]
     command: []
     volumes:
@@ -119,7 +169,7 @@ services:
     user: root
     restart: "no"
   kustvakt-auth:
-    image: "docker.io/korap/kustvakt:1.4.1"
+    image: ${KUSTVAKT_IMAGE:-docker.io/korap/kustvakt:2.0.1}
     # The same image runs the lite version by default
     command: ["Kustvakt.jar", "--full"]
     expose:
@@ -138,6 +188,8 @@ services:
       auth-init:
         condition: service_completed_successfully
       kustvakt-auth-init:
+        condition: service_completed_successfully
+      index-check:
         condition: service_completed_successfully
     networks:
       default:

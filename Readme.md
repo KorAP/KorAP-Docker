@@ -37,6 +37,25 @@ COMPOSE_PROFILES=open INDEX=./index docker compose -p korap up -d
 Set `KALAMAR_PORT` if port `64543` is already in use. For example,
 `KALAMAR_PORT=127.0.0.1:3543` serves the UI at `http://localhost:3543`.
 
+### Upgrade an index of an earlier KorAP-Docker
+
+KorAP-Docker runs Kustvakt 2, which cannot use the indexes of Kustvakt 1.x
+(built until December 2026, e.g. by earlier versions of KorAP-Ingestion).
+Before Kustvakt starts, the `index-check` service checks the index and stops
+with instructions if it is such an old index. Upgrade it once, without its
+KorAP JSON files, to `./index-krill-1.0/index` (set `INDEX_UPGRADE` for
+another directory than `./index-krill-1.0`):
+
+```shell
+INDEX=./index docker compose run --rm index-upgrade
+COMPOSE_PROFILES=open INDEX=./index-krill-1.0/index docker compose -p korap up -d
+```
+
+The upgrade checks that the new index has the same documents, keeps the old
+index, needs about twice the size of the index on disk while it runs, and
+takes about three hours for an index of 1 billion tokens on 12 cores. An
+earlier example index is replaced automatically.
+
 ### Run with login
 
 Stop the `open` profile before starting `auth`. Create `data/` for the

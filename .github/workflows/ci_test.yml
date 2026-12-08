@@ -18,7 +18,7 @@ jobs:
       - name: Build index
         run: |
           mkdir index
-          INDEX=./index docker run -u root --rm -v ${PWD}:/data:z korap/kustvakt Krill-Indexer.jar -c /kustvakt/data/kustvakt-lite.conf -i /data/json -o /data/index/
+          INDEX=./index docker run -u root --rm -v ${PWD}:/data:z "$(sed -n 's/.*KUSTVAKT_IMAGE:-\([^}]*\)}.*/\1/p' compose.yaml | head -1)" Krill-Indexer.jar -c /kustvakt/data/kustvakt-lite.conf -i /data/json -o /data/index/
       - name: Start KorAP - open
         run: COMPOSE_PROFILES="open" INDEX=./index docker compose -p korap up -d
       - name: Wait until KorAP is up and running
@@ -94,3 +94,27 @@ jobs:
 
       - name: Stop KorAP
         run: COMPOSE_PROFILES="open,example" docker compose -p korap-example-index stop
+
+      - name: Copy the example index of Kustvakt 1.x (Lucene 5)
+        run: |
+          c=$(docker create korap/example-index:0.1)
+          docker cp $c:/kustvakt/index ./old-index
+          docker rm $c
+      - name: Test that an old index stops KorAP with how to upgrade it
+        run: |
+          # set -e ignores a negated command, so test the status explicitly
+          if INDEX=./old-index docker compose run --rm index-check > check.log 2>&1; then
+            cat check.log; echo "index-check accepted an old index"; exit 1
+          fi
+          cat check.log
+          grep -q "docker compose run --rm index-upgrade" check.log
+      - name: Upgrade the old index
+        run: INDEX=./old-index docker compose run --rm index-upgrade
+      - name: Start KorAP with the upgraded index
+        run: COMPOSE_PROFILES="open" INDEX=./index-krill-1.0/index docker compose -p korap-upgraded up -d
+      - name: Wait until KorAP with the upgraded index is up and running
+        run: count=0; while test $count -lt 25 && ! docker compose -p korap-upgraded logs | grep -E "Listening at.*:64543"; do count=$((count+1)); echo "waiting ${count}s"; sleep 1; done; sleep 10
+      - name: Test that API delivers some search hits on the upgraded index
+        run: test $(curl --silent 'http://localhost:64543/api/v1.0/search?q=%5Btt%2Fl%3Dgut+%26+tt%2Fp%3DADJD%5D&ql=poliqarp' | jq '.matches | length') -gt 10
+      - name: Stop KorAP
+        run: COMPOSE_PROFILES="open" docker compose -p korap-upgraded stop
